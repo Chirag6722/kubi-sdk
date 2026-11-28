@@ -232,6 +232,18 @@ describe('transport', () => {
     expect(api.calls).toHaveLength(2)
   })
 
+  it('stops waiting on a retry when the signal aborts', async () => {
+    vi.useFakeTimers()
+    const kubi = client()
+    api.on('getOperation', apiError(429, 'RATE_LIMITED', { retryable: true, retry_after: 20 }))
+    const stop = new AbortController()
+    const done = kubi.operations.get(OP, {}, stop.signal).catch((e) => e)
+    await vi.advanceTimersByTimeAsync(100)
+    stop.abort()
+    expect(await done).toMatchObject({ name: 'AbortError' })
+    expect(api.calls).toHaveLength(1)
+  })
+
   it('hands back a Retry-After longer than 30 s instead of sleeping on it', async () => {
     const kubi = client()
     api.on(

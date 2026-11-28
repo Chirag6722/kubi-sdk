@@ -105,7 +105,19 @@ function randomId(prefix: string): string {
   return `${prefix}_${Array.from(crypto.getRandomValues(new Uint8Array(20)), (b) => a[b % 36]).join('')}`
 }
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+const sleep = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason)
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(signal?.reason)
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
 
 function isApiError(x: unknown): x is ApiError {
   return typeof x === 'object' && x !== null && typeof (x as ApiError).error === 'object'
@@ -175,7 +187,7 @@ export class Kubi {
         if (!isApiError(body) || !body.error.retryable) return res
         const delay = retryDelayMs(res, body, attempt)
         if (delay > MAX_RETRY_DELAY_MS) return res
-        await sleep(delay)
+        await sleep(delay, input.signal)
       }
     }
     this.raw = createClient<paths>({ baseUrl: opts.baseUrl ?? DEFAULT_BASE_URL, fetch: retryingFetch })
@@ -421,7 +433,7 @@ export class ScreenClient {
     return unwrap(this.raw.POST('/screens/{screen_id}/script', { params: { path: this.path }, body }))
   }
 
-  /** A batch of 1 to 20 actions, 100 ms apart, stopping at the first failure. */
+  /** A batch of 1 to 50 actions, 100 ms apart, stopping at the first failure. */
   act(actions: Action[], opts: ActOptions = {}) {
     return unwrap(
       this.raw.POST('/screens/{screen_id}/actions', { params: { path: this.path }, body: { ...opts, actions } }),
